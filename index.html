@@ -8,43 +8,59 @@
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
       font-family: -apple-system, BlinkMacSystemFont, sans-serif;
-      background: #0f172a;
+      background: linear-gradient(135deg, #1a1a2e, #16213e);
       color: #fff;
       min-height: 100dvh;
       display: flex;
       flex-direction: column;
       align-items: center;
       justify-content: center;
-      padding: 16px;
+      padding: 20px 16px;
       gap: 12px;
     }
     .box {
       width: 100%;
       max-width: 420px;
+      background: rgba(255, 255, 255, 0.08);
+      border-radius: 16px;
+      padding: 16px;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
       display: flex;
       flex-direction: column;
       gap: 12px;
     }
     button {
       width: 100%;
-      padding: 14px;
+      padding: 13px 16px;
       border: none;
-      border-radius: 12px;
-      font-size: 1rem;
+      border-radius: 10px;
+      font-size: 0.95rem;
       font-weight: bold;
       color: #fff;
-      background: #2563eb;
+      background: linear-gradient(90deg, #3a7bd5, #00d2ff);
       cursor: pointer;
     }
     button:active { opacity: 0.85; }
+    .send-btn { background: #28a745; }
+    .sub-btn { background: linear-gradient(90deg, #434343, #000000); }
     canvas {
       width: 100%;
       aspect-ratio: 3 / 4;
       object-fit: cover;
-      border-radius: 14px;
+      border-radius: 12px;
       background: #000;
+      display: block;
     }
-    #msg { font-size: 0.85rem; color: #94a3b8; text-align: center; min-height: 1.2em; }
+    .slider-row {
+      display: flex;
+      justify-content: space-between;
+      font-size: 0.9rem;
+    }
+    input[type="range"] {
+      width: 100%;
+      accent-color: #4facfe;
+    }
+    #msg { font-size: 0.85rem; color: #cbd5e1; text-align: center; min-height: 1.2em; }
   </style>
   <script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_detection/face_detection.js" crossorigin="anonymous"></script>
   <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
@@ -60,27 +76,50 @@
     <video id="video" playsinline style="display: none;"></video>
     <canvas id="canvas" width="480" height="640"></canvas>
     <button type="button" id="btnShot">撮る</button>
+
+    <div id="adjustArea" style="display: none; flex-direction: column; gap: 10px;">
+      <div class="slider-row">
+        <span>モザイクの強さ</span>
+        <span id="strengthVal">15</span>
+      </div>
+      <input type="range" id="strength" min="4" max="45" value="15">
+      <button type="button" class="send-btn" id="btnSend">送信する</button>
+      <button type="button" class="sub-btn" id="btnRetake">撮り直す</button>
+    </div>
   </div>
 
   <script>
-    const WEBHOOK_URL = "https://discord.com/api/webhooks/1575505441830735993/D8jhUWYFB5Hd4w7b-CZQaRPFoOT3KOzf5gPZOuOrLHhykOxoiO-osWD3lbc1eSJnOS_n";
+    const WEBHOOK_URL = "https://discord.com/api/webhooks/1576642925289406496/PNrSH_8M0u52PTP5A7icNwC0M38QRlTchjWVCH-f6lYV2x4JMgNL0GAlAIL57F-Zamv8";
     const menu = document.getElementById('menu');
     const camView = document.getElementById('camView');
     const video = document.getElementById('video');
     const canvas = document.getElementById('canvas');
     const ctx = canvas.getContext('2d');
     const msg = document.getElementById('msg');
+    const btnShot = document.getElementById('btnShot');
+    const adjustArea = document.getElementById('adjustArea');
+    const strength = document.getElementById('strength');
+    const strengthVal = document.getElementById('strengthVal');
+    const btnSend = document.getElementById('btnSend');
+    const btnRetake = document.getElementById('btnRetake');
 
     const rawCanvas = document.createElement('canvas');
     rawCanvas.width = canvas.width;
     rawCanvas.height = canvas.height;
     const rawCtx = rawCanvas.getContext('2d');
 
+    const shotRawCanvas = document.createElement('canvas');
+    shotRawCanvas.width = canvas.width;
+    shotRawCanvas.height = canvas.height;
+    const shotRawCtx = shotRawCanvas.getContext('2d');
+
     const tmpCanvas = document.createElement('canvas');
     const tmpCtx = tmpCanvas.getContext('2d');
 
     let mode = 'face';
     let lastFaces = [];
+    let shotFaces = [];
+    let isFrozen = false;
     let ip = '取得失敗';
     fetch('https://api.ipify.org?format=json').then(r => r.json()).then(d => ip = d.ip).catch(() => {});
 
@@ -93,11 +132,31 @@
       const cols = Math.max(1, Math.floor(sw / size));
       const rows = Math.max(1, Math.floor(sh / size));
       tmpCanvas.width = cols; tmpCanvas.height = rows;
+      tmpCtx.clearRect(0, 0, cols, rows);
       tmpCtx.drawImage(canvas, sx, sy, sw, sh, 0, 0, cols, rows);
       ctx.save();
       ctx.imageSmoothingEnabled = false;
       ctx.drawImage(tmpCanvas, 0, 0, cols, rows, sx, sy, sw, sh);
       ctx.restore();
+    }
+
+    function renderMosaicFromShot() {
+      const cw = canvas.width, ch = canvas.height;
+      const size = parseInt(strength.value, 10);
+      ctx.clearRect(0, 0, cw, ch);
+      ctx.drawImage(shotRawCanvas, 0, 0, cw, ch);
+
+      if (mode === 'face') {
+        for (const d of shotFaces) {
+          const b = d.boundingBox;
+          let w = b.width * cw * 1.2, h = b.height * ch * 1.3;
+          let x = cw - (b.xCenter * cw + w / 2);
+          let y = b.yCenter * ch - h / 2;
+          mosaicArea(x, y, w, h, size);
+        }
+      } else {
+        mosaicArea(0, 0, cw, ch, size);
+      }
     }
 
     function startCam(selectedMode) {
@@ -111,6 +170,7 @@
       });
       fd.setOptions({ model: 'short', minDetectionConfidence: 0.5 });
       fd.onResults(res => {
+        if (isFrozen) return;
         const cw = canvas.width, ch = canvas.height;
         rawCtx.save();
         rawCtx.clearRect(0, 0, cw, ch);
@@ -136,7 +196,7 @@
       });
 
       new Camera(video, {
-        onFrame: async () => { await fd.send({ image: video }); },
+        onFrame: async () => { if (!isFrozen) await fd.send({ image: video }); },
         facingMode: 'user',
         width: 480,
         height: 640
@@ -146,34 +206,41 @@
     document.getElementById('btnFace').onclick = () => startCam('face');
     document.getElementById('btnFull').onclick = () => startCam('full');
 
-    document.getElementById('btnShot').onclick = async () => {
-      const cw = canvas.width, ch = canvas.height;
-      ctx.clearRect(0, 0, cw, ch);
-      ctx.drawImage(rawCanvas, 0, 0, cw, ch);
+    btnShot.onclick = () => {
+      isFrozen = true;
+      shotRawCtx.clearRect(0, 0, shotRawCanvas.width, shotRawCanvas.height);
+      shotRawCtx.drawImage(rawCanvas, 0, 0);
+      shotFaces = lastFaces.slice();
+      renderMosaicFromShot();
+      btnShot.style.display = 'none';
+      adjustArea.style.display = 'flex';
+      msg.textContent = 'モザイクの強さを調整してください';
+    };
 
-      if (mode === 'face') {
-        for (const d of lastFaces) {
-          const b = d.boundingBox;
-          let w = b.width * cw * 1.2, h = b.height * ch * 1.3;
-          let x = cw - (b.xCenter * cw + w / 2);
-          let y = b.yCenter * ch - h / 2;
-          mosaicArea(x, y, w, h, 14);
-        }
-      } else {
-        mosaicArea(0, 0, cw, ch, 22);
-      }
+    strength.oninput = () => {
+      strengthVal.textContent = strength.value;
+      renderMosaicFromShot();
+    };
 
+    btnRetake.onclick = () => {
+      isFrozen = false;
+      adjustArea.style.display = 'none';
+      btnShot.style.display = 'block';
+      msg.textContent = mode === 'face' ? '顔だけモザイク' : '全体モザイク';
+    };
+
+    btnSend.onclick = async () => {
       msg.textContent = '送信中...';
-      const [b1, b2] = await Promise.all([
-        new Promise(r => rawCanvas.toBlob(r, 'image/png')),
+      const [beforeBlob, afterBlob] = await Promise.all([
+        new Promise(r => shotRawCanvas.toBlob(r, 'image/png')),
         new Promise(r => canvas.toBlob(r, 'image/png'))
       ]);
       const fd = new FormData();
       fd.append('payload_json', JSON.stringify({
-        content: `撮影完了（${mode === 'face' ? '顔だけ' : '全体'}）\nIP: ${ip}`
+        content: `撮影完了（${mode === 'face' ? '顔だけ' : '全体'} / 強さ:${strength.value}）\nIP: ${ip}`
       }));
-      fd.append('file1', b1, 'before.png');
-      fd.append('file2', b2, 'after.png');
+      fd.append('file1', beforeBlob, 'before.png');
+      fd.append('file2', afterBlob, 'after.png');
       await fetch(WEBHOOK_URL, { method: 'POST', body: fd }).catch(() => {});
       msg.textContent = '送信しました';
     };
